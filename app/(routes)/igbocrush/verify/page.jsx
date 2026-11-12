@@ -412,6 +412,7 @@ const UsersPage = () => {
                               alt={`${user.fullname} photo ${idx + 1}`}
                               width={80}
                               height={80}
+                              unoptimized
                               className="object-cover w-full h-full"
                             />
                           </a>

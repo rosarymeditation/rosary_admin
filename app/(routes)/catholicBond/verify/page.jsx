@@ -412,6 +412,7 @@ const UsersPage = () => {
                               alt={`${user.firstname} photo ${idx + 1}`}
                               width={80}
                               height={80}
+                              unoptimized
                               className="object-cover w-full h-full"
                             />
                           </a>
@@ -441,6 +442,7 @@ const UsersPage = () => {
                             src={user.photoVerification.url}
                             alt={`${user.firstname} verification`}
                             width={160}
+                            unoptimized
                             height={160}
                             className="object-cover w-full h-full"
                           />

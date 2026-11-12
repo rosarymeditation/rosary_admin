@@ -399,6 +399,7 @@ const UsersPage = () => {
                             src={img.url}
                             alt={`${user.fullname} photo ${idx + 1}`}
                             fill
+                            unoptimized
                             sizes="60px"
                             className="object-cover"
                           />
