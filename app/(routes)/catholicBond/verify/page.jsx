@@ -5,7 +5,7 @@ import {
   Loader2, Ban, CheckCircle2, ChevronLeft, ChevronRight,
   Search, Shield, ShieldOff, ChevronDown, ChevronUp, Wifi,
   BadgeCheck, XCircle, ImageOff, Smartphone, CalendarDays, Cake,
-  Crown, History,
+  Crown, History, Languages,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,11 +68,19 @@ const phoneOs = (os) => {
 // ── Filter tabs ─────────────────────────────────────────────────────────────
 const TABS = [
   { key: "pending", label: "Pending review" },
+  { key: "approved", label: "Approved" },
   { key: "not_submitted", label: "Not submitted" },
   { key: "suspended", label: "Suspended" },
   { key: "premium", label: "Premium" },
   { key: "all", label: "All" },
 ];
+
+// App language the member picked (user.language code → name)
+const LANGUAGE_NAMES = {
+  en: "English", es: "Spanish", pt: "Portuguese", fr: "French", it: "Italian",
+  pl: "Polish", tl: "Tagalog", ceb: "Cebuano", id: "Indonesian", sw: "Swahili",
+  hi: "Hindi", zh: "Chinese",
+};
 
 // ── Subscription helpers ────────────────────────────────────────────────────
 const PLAN_NAMES = {
@@ -504,6 +512,10 @@ const UsersPage = () => {
             const joined = formatJoined(user.createdAt);
             const phone = phoneModel(user.device) || phoneFromIpLogs(user.ipLogs);
             const sub = subscriptionOf(user);
+            const os = phoneOs(currentPlatform(user) || user.os); // iPhone / Android pill
+            const language = user.language
+              ? LANGUAGE_NAMES[user.language] || user.language
+              : null;
             const subsOpen = expandedSubs[user._id];
             const name =
               [user.firstname, user.lastname].filter(Boolean).join(" ") || user.fullname || "—";
@@ -602,6 +614,14 @@ const UsersPage = () => {
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       {age !== null && (
                         <Pill><Cake className="w-3 h-3 mr-1" /> {age}</Pill>
+                      )}
+                      {/* iPhone or Android */}
+                      {os && <Pill className={os.cls}>{os.label}</Pill>}
+                      {/* Language they use the app in */}
+                      {language && (
+                        <Pill className="bg-indigo-50 text-indigo-700 border-indigo-200">
+                          <Languages className="w-3 h-3 mr-1" /> {language}
+                        </Pill>
                       )}
                       {phone && (
                         <Pill>
