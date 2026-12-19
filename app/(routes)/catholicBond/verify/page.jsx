@@ -5,6 +5,7 @@ import {
   Loader2, Ban, CheckCircle2, ChevronLeft, ChevronRight,
   Search, Shield, ShieldOff, ChevronDown, ChevronUp, Wifi,
   BadgeCheck, XCircle, ImageOff, Smartphone, CalendarDays, Cake,
+  Crown, History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,7 @@ import Image from "next/image";
 const PAGE_LIMIT = 20;
 
 // Desktop columns. On phones each user becomes a stacked card instead.
-const GRID = "lg:grid lg:grid-cols-[280px_1.5fr_1fr_120px_150px_150px]";
+const GRID = "lg:grid lg:grid-cols-[250px_1.3fr_1fr_110px_140px_230px_140px]";
 
 // Age in years from dateOfBirth (null if missing / invalid)
 const ageOf = (dob) => {
@@ -62,6 +63,107 @@ const phoneOs = (os) => {
   return v
     ? { label: os, cls: "bg-[#f3f1ed] text-[#888] border-[#e0dbd2]" }
     : null;
+};
+
+// ── Filter tabs ─────────────────────────────────────────────────────────────
+const TABS = [
+  { key: "pending", label: "Pending review" },
+  { key: "not_submitted", label: "Not submitted" },
+  { key: "suspended", label: "Suspended" },
+  { key: "premium", label: "Premium" },
+  { key: "all", label: "All" },
+];
+
+// ── Subscription helpers ────────────────────────────────────────────────────
+const PLAN_NAMES = {
+  "com.catholicbond.premium.week1": "1 week",
+  "com.catholicbond.premium.1month": "1 month",
+  "com.catholicbond.premium.month3": "3 months",
+  "com.catholicbond.premium.month6": "6 months",
+  "com.catholicbond.premium.month12": "12 months",
+};
+// Store product ids sometimes carry a suffix ("…month6:base") — match the start
+const planName = (productId) => {
+  if (!productId) return null;
+  const key = Object.keys(PLAN_NAMES).find((k) => String(productId).startsWith(k));
+  return key ? PLAN_NAMES[key] : productId;
+};
+const STORE_LABELS = {
+  PLAY_STORE: { label: "Google Play", platform: "android" },
+  APP_STORE: { label: "App Store", platform: "ios" },
+};
+const EVENT_LABELS = {
+  INITIAL_PURCHASE: "Subscribed",
+  RENEWAL: "Renewed",
+  PRODUCT_CHANGE: "Changed plan",
+  UNCANCELLATION: "Turned auto-renew back on",
+  NON_RENEWING_PURCHASE: "One-off purchase",
+  SUBSCRIPTION_EXTENDED: "Extended by store",
+  TEMPORARY_ENTITLEMENT_GRANT: "Temporary access",
+  CANCELLATION: "Turned off auto-renew",
+  BILLING_ISSUE: "Payment problem",
+  EXPIRATION: "Expired",
+};
+
+// The phone they use now: "android" / "ios" / null
+const currentPlatform = (user) => {
+  const p = user.device?.platform || user.os;
+  if (p) {
+    const v = String(p).toLowerCase();
+    if (v.includes("ios") || v.includes("iphone")) return "ios";
+    if (v.includes("android")) return "android";
+  }
+  const latest = (user.ipLogs || []).find((l) => l?.deviceInfo)?.deviceInfo;
+  if (!latest) return null;
+  const t = String(typeof latest === "string" ? latest : JSON.stringify(latest)).toLowerCase();
+  return t.includes("ios") || t.includes("iphone") ? "ios" : "android";
+};
+
+// "in 12 days" / "3 days ago" / "today"
+const relDays = (date) => {
+  const d = new Date(date);
+  if (isNaN(d)) return "";
+  const days = Math.round((d.getTime() - Date.now()) / 86400000);
+  if (days === 0) return "today";
+  return days > 0 ? `in ${days} day${days > 1 ? "s" : ""}` : `${-days} day${days < -1 ? "s" : ""} ago`;
+};
+const shortDate = (date) =>
+  date ? new Date(date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+
+// Everything the Subscription column shows, worked out from the user record
+const subscriptionOf = (user) => {
+  const expires = user.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt) : null;
+  const expired = expires ? expires.getTime() < Date.now() : false;
+  const store = STORE_LABELS[user.premiumStore] || null;
+  const now = currentPlatform(user);
+  const nowLabel = now === "ios" ? "iPhone" : now === "android" ? "Android" : null;
+  let state;
+  if (user.hasCustomPremium) state = "free";
+  else if (user.isPremium && !expired) state = "active";
+  else if (user.isPremium || expires || user.premiumPurchaseCount) state = "expired";
+  else state = "never";
+  return {
+    state,
+    plan: planName(user.premiumStoreProductId),
+    store,
+    expires,
+    expired,
+    willRenew: user.premiumWillRenew,
+    purchases: user.premiumPurchaseCount || 0,
+    renewals: user.premiumRenewalCount || 0,
+    firstAt: user.premiumFirstAt,
+    nowLabel,
+    // Paid on one kind of phone, now using the other (fine — Premium follows them)
+    otherDevice: !!(store && now && store.platform !== now),
+    history: [...(user.premiumHistory || [])].reverse(), // newest first
+  };
+};
+
+const SUB_BADGE = {
+  active: { text: "Premium", cls: "bg-amber-50 text-amber-800 border-amber-300" },
+  free: { text: "Free Premium (admin)", cls: "bg-purple-50 text-purple-700 border-purple-200" },
+  expired: { text: "Expired", cls: "bg-gray-100 text-gray-600 border-gray-300" },
+  never: { text: "Never subscribed", cls: "bg-gray-50 text-gray-400 border-gray-200" },
 };
 
 // Common iPhone model codes → names (the phone reports e.g. "iPhone15,2")
@@ -220,27 +322,23 @@ const UsersPage = () => {
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [expandedIps, setExpandedIps] = useState({});
+  const [expandedSubs, setExpandedSubs] = useState({});
+  const [status, setStatus] = useState("pending"); // filter tab
+  const [counts, setCounts] = useState({});
 
-  const fetchUsers = async (currentPage = 1, searchTerm = "") => {
+  const fetchUsers = async (currentPage = 1, searchTerm = "", statusFilter = "pending") => {
     setIsLoading(true);
     try {
+      // Filtering and search happen on the server, across ALL members
       const res = await GlobalApi.getPendingVerifications({
         page: currentPage,
         limit: PAGE_LIMIT,
-        age_min: 18,
-        age_max: 90,
+        status: statusFilter,
+        search: searchTerm,
       });
       const fetched = res.data?.data || [];
-
-      const filtered = searchTerm
-        ? fetched.filter(
-          (u) =>
-            u.firstname?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            u.email?.toLowerCase().includes(searchTerm.toLowerCase())
-        )
-        : fetched;
-
-      setUsers(filtered);
+      setUsers(fetched);
+      setCounts(res.data?.counts || {});
       setHasMore(fetched.length === PAGE_LIMIT);
     } catch (err) {
       console.error(err);
@@ -251,8 +349,13 @@ const UsersPage = () => {
   };
 
   useEffect(() => {
-    fetchUsers(page, search);
-  }, [page, search]);
+    fetchUsers(page, search, status);
+  }, [page, search, status]);
+
+  const changeTab = (key) => {
+    setPage(1);
+    setStatus(key);
+  };
 
   const handleSearch = () => {
     setPage(1);
@@ -309,6 +412,9 @@ const UsersPage = () => {
   const toggleIps = (userId) => {
     setExpandedIps((prev) => ({ ...prev, [userId]: !prev[userId] }));
   };
+  const toggleSubs = (userId) => {
+    setExpandedSubs((prev) => ({ ...prev, [userId]: !prev[userId] }));
+  };
 
   return (
     <div className="min-h-screen bg-[#f9f6f1] px-3 sm:px-4 py-6 sm:py-10 font-[Georgia,serif]">
@@ -339,6 +445,27 @@ const UsersPage = () => {
         </Button>
       </div>
 
+      {/* Filter tabs */}
+      <div className="max-w-7xl mx-auto flex flex-wrap gap-2 mb-6">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => changeTab(t.key)}
+            className={`px-3 py-2 text-xs border transition-colors ${status === t.key
+              ? "bg-[#1a1a1a] text-white border-[#1a1a1a]"
+              : "bg-white text-[#555] border-[#ddd] hover:bg-[#f3ede4]"
+              }`}
+          >
+            {t.label}
+            {counts[t.key] !== undefined && (
+              <span className={`ml-2 ${status === t.key ? "text-[#ccc]" : "text-[#aaa]"}`}>
+                {counts[t.key]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
       {/* Table */}
       <div className="max-w-7xl mx-auto bg-white border border-[#e5e0d8] shadow-sm overflow-hidden">
         {/* Table Header */}
@@ -348,6 +475,7 @@ const UsersPage = () => {
           <span>Email</span>
           <span>Account</span>
           <span>Verification</span>
+          <span>Subscription</span>
           <span className="text-right">Actions</span>
         </div>
 
@@ -375,6 +503,8 @@ const UsersPage = () => {
             const age = ageOf(user.dateOfBirth);
             const joined = formatJoined(user.createdAt);
             const phone = phoneModel(user.device) || phoneFromIpLogs(user.ipLogs);
+            const sub = subscriptionOf(user);
+            const subsOpen = expandedSubs[user._id];
             const name =
               [user.firstname, user.lastname].filter(Boolean).join(" ") || user.fullname || "—";
             const cities = [...new Set(
@@ -547,6 +677,49 @@ const UsersPage = () => {
                     )}
                   </div>
 
+                  {/* Subscription */}
+                  <div className="order-3 lg:order-none text-xs text-[#555] flex flex-col gap-1">
+                    <MobileLabel>Subscription</MobileLabel>
+                    <span className={`inline-flex items-center gap-1 w-fit border px-2 py-1 ${SUB_BADGE[sub.state].cls}`}>
+                      <Crown className="w-3 h-3" /> {SUB_BADGE[sub.state].text}
+                      {sub.plan && sub.state !== "never" && ` · ${sub.plan}`}
+                    </span>
+                    {sub.expires && (
+                      <span>
+                        {sub.expired ? "Ended" : "Renews / ends"} {shortDate(sub.expires)}{" "}
+                        <span className="text-[#aaa]">({relDays(sub.expires)})</span>
+                      </span>
+                    )}
+                    {sub.state === "active" && sub.willRenew === false && (
+                      <span className="text-orange-700">Auto-renew turned off</span>
+                    )}
+                    {sub.store && (
+                      <span>
+                        Paid on <b>{sub.store.label}</b>
+                        {sub.nowLabel && <> · uses <b>{sub.nowLabel}</b> now</>}
+                      </span>
+                    )}
+                    {!sub.store && sub.nowLabel && <span>Uses <b>{sub.nowLabel}</b></span>}
+                    {sub.otherDevice && (
+                      <span className="text-sky-700">Switched phones (Premium follows them)</span>
+                    )}
+                    {(sub.purchases > 0 || sub.renewals > 0) && (
+                      <span>
+                        Bought {sub.purchases}× · Renewed {sub.renewals}×
+                        {sub.firstAt && <span className="text-[#aaa]"> · since {shortDate(sub.firstAt)}</span>}
+                      </span>
+                    )}
+                    {sub.history.length > 0 && (
+                      <button
+                        onClick={() => toggleSubs(user._id)}
+                        className="flex items-center gap-1 text-[#8b4513] hover:underline w-fit"
+                      >
+                        <History className="w-3 h-3" /> History ({sub.history.length})
+                        {subsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+                    )}
+                  </div>
+
                   {/* Actions */}
                   {/* Phones: 3 big buttons side by side at the bottom of the card */}
                   <div className="order-4 lg:order-none grid grid-cols-3 gap-2 lg:flex lg:flex-col lg:items-end">
@@ -604,6 +777,29 @@ const UsersPage = () => {
                     </Button>
                   </div>
                 </div>
+
+                {/* Subscription history panel */}
+                {subsOpen && sub.history.length > 0 && (
+                  <div className="px-4 pb-4 bg-[#fbf7ee] border-t border-[#e5e0d8]">
+                    <p className="text-xs uppercase tracking-widest text-[#888] py-2">
+                      Subscription history (newest first)
+                    </p>
+                    <div className="flex flex-col gap-1">
+                      {sub.history.map((h, idx) => (
+                        <div key={h.eventId || idx} className="flex flex-wrap gap-x-3 text-xs text-[#333] bg-white border border-[#eee] px-3 py-1.5">
+                          <span className="text-[#888] w-24">{shortDate(h.at)}</span>
+                          <span className="font-semibold">{EVENT_LABELS[h.type] || h.type}</span>
+                          {h.productId && <span>{planName(h.productId)}</span>}
+                          {h.store && <span className="text-[#888]">{STORE_LABELS[h.store]?.label || h.store}</span>}
+                          {h.expiresAt && <span className="text-[#888]">until {shortDate(h.expiresAt)}</span>}
+                          {h.environment === "SANDBOX" && (
+                            <span className="text-orange-700">test purchase</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* IP Addresses Expandable Panel */}
                 {isExpanded && ipList.length > 0 && (
